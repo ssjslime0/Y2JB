@@ -1,0 +1,307 @@
+From 6ad950d04c9ef1d4ffe8230bf151f47d5edece60 Mon Sep 17 00:00:00 2001
+From: xbattleaxe <ssjslime0@gmail.com>
+Date: Fri, 27 Nov 2026 09:30:43 -0600
+Subject: [PATCH 1/3] Fail cleanly on a wrong-schema or non-sqlite appinfo.db
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Check that the file is a readable sqlite database containing tbl_appinfo
+before writing the appinfo.org.db backup, so a bad file exits with an
+error instead of a traceback after overwriting the previous backup.
+
+🤖 Generated with Codebuff
+Co-Authored-By: Codebuff <noreply@codebuff.com>
+---
+ appinfo_editor.py | 20 +++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/appinfo_editor.py b/appinfo_editor.py
+index a3403c5..695ca9e 100644
+--- a/appinfo_editor.py
++++ b/appinfo_editor.py
+@@ -6,13 +6,27 @@ if not os.path.exists('appinfo.db'):
+     print("Error: appinfo.db file not found!")
+     exit(1)
+ 
++conn = sqlite3.connect('appinfo.db')
++cursor = conn.cursor()
++
++try:
++    tables = {row[0] for row in cursor.execute(
++        "SELECT name FROM sqlite_master WHERE type = 'table'")}
++except sqlite3.DatabaseError as exc:
++    print(f"Error: appinfo.db is not a readable sqlite database ({exc})")
++    conn.close()
++    exit(1)
++
++if 'tbl_appinfo' not in tables:
++    print("Error: appinfo.db is not a PS5 appinfo database (tbl_appinfo table missing)")
++    print(f"Tables found: {', '.join(sorted(tables)) if tables else 'none'}")
++    conn.close()
++    exit(1)
++
+ print("Creating backup...")
+ shutil.copy('appinfo.db', 'appinfo.org.db')
+ print("Backup created: appinfo.org.db")
+ 
+-conn = sqlite3.connect('appinfo.db')
+-cursor = conn.cursor()
+-
+ TITLE_IDS = ['PPSA01650', 'PPSA01651', 'PPSA01652']
+ 
+ for title_id in TITLE_IDS:
+-- 
+2.56.0.windows.2
+
+
+From 6fa12f5a0cc227ebc206504220b8cafe8b4ba47c Mon Sep 17 00:00:00 2001
+From: xbattleaxe <ssjslime0@gmail.com>
+Date: Fri, 27 Nov 2026 09:32:00 -0600
+Subject: [PATCH 2/3] Exit 1 when no titles were updated
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+An empty or unrelated appinfo.db printed three skips and still exited 0,
+so a no-op run was indistinguishable from a successful patch. Count the
+titles actually committed and fail when the count is zero.
+
+🤖 Generated with Codebuff
+Co-Authored-By: Codebuff <noreply@codebuff.com>
+---
+ appinfo_editor.py | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/appinfo_editor.py b/appinfo_editor.py
+index 695ca9e..9cbfd94 100644
+--- a/appinfo_editor.py
++++ b/appinfo_editor.py
+@@ -28,6 +28,7 @@ shutil.copy('appinfo.db', 'appinfo.org.db')
+ print("Backup created: appinfo.org.db")
+ 
+ TITLE_IDS = ['PPSA01650', 'PPSA01651', 'PPSA01652']
++updated = 0
+ 
+ for title_id in TITLE_IDS:
+     print(f"\n--- Processing {title_id} ---")
+@@ -64,6 +65,7 @@ for title_id in TITLE_IDS:
+     print(f"Updated VERSION_FILE_URI (rows affected: {cursor.rowcount})")
+ 
+     conn.commit()
++    updated += 1
+     print(f"Changes committed for {title_id}")
+ 
+ print("\nVerifying changes...")
+@@ -85,5 +87,10 @@ for title_id in TITLE_IDS:
+         print(f"    {row[0]}: {row[1]}")
+ 
+ conn.close()
++
++if updated == 0:
++    print(f"\nError: no titles were updated. Expected at least one of {', '.join(TITLE_IDS)}.")
++    exit(1)
++
+ print("\nDone.")
+ print("Original backed up to appinfo.org.db")
+-- 
+2.56.0.windows.2
+
+
+From 99bf1944aee94b5d1b10b94988e7878d4317fc2c Mon Sep 17 00:00:00 2001
+From: xbattleaxe <ssjslime0@gmail.com>
+Date: Fri, 27 Nov 2026 09:33:23 -0600
+Subject: [PATCH 3/3] Add tests for appinfo_editor.py
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Pin the exit codes that matter: three-titles and one-title runs succeed,
+while zero updates, a wrong schema and a non-sqlite file all fail with 1
+and no traceback. Stdlib unittest only, run with
+python -m unittest -v test_appinfo_editor.
+
+🤖 Generated with Codebuff
+Co-Authored-By: Codebuff <noreply@codebuff.com>
+---
+ test_appinfo_editor.py | 168 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 168 insertions(+)
+ create mode 100644 test_appinfo_editor.py
+
+diff --git a/test_appinfo_editor.py b/test_appinfo_editor.py
+new file mode 100644
+index 0000000..e87ed32
+--- /dev/null
++++ b/test_appinfo_editor.py
+@@ -0,0 +1,168 @@
++"""Host-side tests for appinfo_editor.py.
++
++The editor is a top-level script with no importable functions, so each test
++runs it as a subprocess in a temporary directory containing a synthetic
++appinfo.db, and asserts on the exit code, output and resulting database.
++
++Run with:  python -m unittest -v test_appinfo_editor
++"""
++
++import os
++import shutil
++import sqlite3
++import subprocess
++import sys
++import tempfile
++import unittest
++
++SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "appinfo_editor.py")
++TITLES = ("PPSA01650", "PPSA01651", "PPSA01652")
++FIXED_VERSION = "99.999.999"
++FIXED_URI = "http://127.0.0.2"
++
++
++class AppinfoEditorTest(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.mkdtemp(prefix="appinfo-editor-test-")
++        self.db = os.path.join(self.tmp, "appinfo.db")
++        self.backup = os.path.join(self.tmp, "appinfo.org.db")
++
++    def tearDown(self):
++        shutil.rmtree(self.tmp, ignore_errors=True)
++
++    # -- helpers ---------------------------------------------------------
++
++    def make_db(self, rows):
++        conn = sqlite3.connect(self.db)
++        try:
++            conn.execute("CREATE TABLE tbl_appinfo (titleId TEXT, key TEXT, val TEXT)")
++            conn.executemany("INSERT INTO tbl_appinfo VALUES (?,?,?)", rows)
++            conn.commit()
++        finally:
++            conn.close()
++
++    def make_schema(self, table):
++        conn = sqlite3.connect(self.db)
++        try:
++            conn.execute("CREATE TABLE %s (a INTEGER)" % table)
++            conn.commit()
++        finally:
++            conn.close()
++
++    def run_editor(self):
++        return subprocess.run(
++            [sys.executable, SCRIPT],
++            cwd=self.tmp,
++            capture_output=True,
++            text=True,
++            timeout=60,
++        )
++
++    def db_rows(self):
++        conn = sqlite3.connect(self.db)
++        try:
++            return sorted(conn.execute("SELECT titleId, key, val FROM tbl_appinfo").fetchall())
++        finally:
++            conn.close()
++
++    @staticmethod
++    def full_rows():
++        return [
++            (title_id, key, value)
++            for title_id in TITLES
++            for key, value in (
++                ("CONTENT_VERSION", "01.000.030"),
++                ("VERSION_FILE_URI", "https://example.test/update"),
++            )
++        ]
++
++    def assert_no_traceback(self, result):
++        self.assertNotIn("Traceback", result.stderr)
++        self.assertNotIn("Traceback", result.stdout)
++
++    # -- rewriting -------------------------------------------------------
++
++    def test_rewrites_all_three_titles(self):
++        self.make_db(self.full_rows())
++        with open(self.db, "rb") as handle:
++            original = handle.read()
++
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        expected = sorted(
++            [(title_id, "CONTENT_VERSION", FIXED_VERSION) for title_id in TITLES]
++            + [(title_id, "VERSION_FILE_URI", FIXED_URI) for title_id in TITLES]
++        )
++        self.assertEqual(self.db_rows(), expected)
++        self.assertTrue(os.path.exists(self.backup), "backup was not created")
++        with open(self.backup, "rb") as handle:
++            self.assertEqual(handle.read(), original, "backup is not the pre-edit database")
++
++    def test_one_title_is_enough(self):
++        self.make_db([row for row in self.full_rows() if row[0] == "PPSA01650"])
++
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++        self.assertIn("Skipping PPSA01651", result.stdout)
++        self.assertIn("Skipping PPSA01652", result.stdout)
++        self.assertIn(("PPSA01650", "CONTENT_VERSION", FIXED_VERSION), self.db_rows())
++
++    # -- zero updates must fail -----------------------------------------
++
++    def test_empty_table_exits_one(self):
++        self.make_db([])
++
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 1, result.stdout)
++        self.assertEqual(result.stdout.count("Skipping"), 3)
++        self.assertIn("no titles were updated", result.stdout)
++
++    def test_unrelated_rows_exit_one(self):
++        self.make_db([
++            ("PPSA99999", "CONTENT_VERSION", "01.000.000"),
++            ("PPSA99999", "VERSION_FILE_URI", "https://example.test/other"),
++        ])
++
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 1, result.stdout)
++        self.assertEqual(result.stdout.count("Skipping"), 3)
++        self.assertIn("no titles were updated", result.stdout)
++
++    # -- unreadable databases -------------------------------------------
++
++    def test_wrong_schema_fails_cleanly(self):
++        self.make_schema("unrelated")
++        with open(self.backup, "wb") as handle:
++            handle.write(b"PREVIOUS_BACKUP")
++
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 1, result.stdout)
++        self.assertIn("tbl_appinfo", result.stdout)
++        self.assert_no_traceback(result)
++        with open(self.backup, "rb") as handle:
++            self.assertEqual(handle.read(), b"PREVIOUS_BACKUP", "a failed run replaced the backup")
++
++    def test_non_sqlite_file_fails_cleanly(self):
++        with open(self.db, "wb") as handle:
++            handle.write(b"this is not a database" * 40)
++
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 1, result.stdout)
++        self.assertIn("not a readable sqlite database", result.stdout)
++        self.assert_no_traceback(result)
++
++    def test_missing_db_exits_one(self):
++        result = self.run_editor()
++
++        self.assertEqual(result.returncode, 1, result.stdout)
++        self.assertIn("appinfo.db file not found", result.stdout)
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.56.0.windows.2
+

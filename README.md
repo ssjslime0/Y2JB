@@ -156,3 +156,23 @@ python payload_sender.py 192.168.1.100 9021 hen.bin
 This tool is provided as-is for research and development purposes only.  
 Use at your own risk.  
 The developers are not responsible for any damage, data loss, or consequences resulting from the use of this software.  
+
+## Host-side fixes for `appinfo_editor.py` (this fork)
+
+`appinfo-editor-fixes.patch` on this branch carries three commits on top of `79c1be4`:
+
+- `6ad950d` — validate `appinfo.db` before writing `appinfo.org.db`. A wrong-schema or non-sqlite file now exits 1 with a clear message instead of a traceback, and no longer overwrites the previous backup.
+- `6fa12f5` — exit 1 when no titles were updated, so an empty or unrelated database is no longer reported as success.
+- `99bf194` — `test_appinfo_editor.py`, 7 stdlib `unittest` cases that pin the exit codes above.
+
+Apply to a clean checkout of `79c1be4` (or any tree that does not already contain these changes):
+
+```
+git am appinfo-editor-fixes.patch
+```
+
+`git apply appinfo-editor-fixes.patch` also works if you would rather stage the changes without creating the three commits. Run the tests with:
+
+```
+python -m unittest -v test_appinfo_editor
+```
