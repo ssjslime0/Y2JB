@@ -6,12 +6,26 @@ if not os.path.exists('appinfo.db'):
     print("Error: appinfo.db file not found!")
     exit(1)
 
+conn = sqlite3.connect('appinfo.db')
+cursor = conn.cursor()
+
+try:
+    tables = {row[0] for row in cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
+except sqlite3.DatabaseError as exc:
+    print(f"Error: appinfo.db is not a readable sqlite database ({exc})")
+    conn.close()
+    exit(1)
+
+if 'tbl_appinfo' not in tables:
+    print("Error: appinfo.db is not a PS5 appinfo database (tbl_appinfo table missing)")
+    print(f"Tables found: {', '.join(sorted(tables)) if tables else 'none'}")
+    conn.close()
+    exit(1)
+
 print("Creating backup...")
 shutil.copy('appinfo.db', 'appinfo.org.db')
 print("Backup created: appinfo.org.db")
-
-conn = sqlite3.connect('appinfo.db')
-cursor = conn.cursor()
 
 TITLE_IDS = ['PPSA01650', 'PPSA01651', 'PPSA01652']
 
