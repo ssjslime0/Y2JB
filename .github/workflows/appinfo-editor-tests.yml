@@ -7,16 +7,24 @@ on:
 
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} (autocrlf=${{ matrix.autocrlf }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
+        include:
+          - os: ubuntu-latest
+            autocrlf: false
+          - os: windows-latest
+            autocrlf: true
 
     steps:
+      # Runner images do not set core.autocrlf, so a plain checkout is LF on
+      # both platforms. Set it before checkout so the CRLF case is real.
+      - name: Configure line endings
+        shell: bash
+        run: git config --global core.autocrlf ${{ matrix.autocrlf }}
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -25,7 +33,9 @@ jobs:
 
       - name: Report line-ending setup
         shell: bash
-        run: git config core.autocrlf || echo "core.autocrlf unset"
+        run: |
+          echo "core.autocrlf=$(git config core.autocrlf || echo unset)"
+          python -c "d=open('appinfo_editor.py','rb').read(); print('CRLF lines:', d.count(b'\r\n'), '/ total lines:', d.count(b'\n'))"
 
       - name: Run appinfo_editor tests
         run: python -m unittest -v test_appinfo_editor
