@@ -28,6 +28,7 @@ shutil.copy('appinfo.db', 'appinfo.org.db')
 print("Backup created: appinfo.org.db")
 
 TITLE_IDS = ['PPSA01650', 'PPSA01651', 'PPSA01652']
+updated = 0
 
 for title_id in TITLE_IDS:
     print(f"\n--- Processing {title_id} ---")
@@ -64,6 +65,7 @@ for title_id in TITLE_IDS:
     print(f"Updated VERSION_FILE_URI (rows affected: {cursor.rowcount})")
 
     conn.commit()
+    updated += 1
     print(f"Changes committed for {title_id}")
 
 print("\nVerifying changes...")
@@ -85,5 +87,10 @@ for title_id in TITLE_IDS:
         print(f"    {row[0]}: {row[1]}")
 
 conn.close()
+
+if updated == 0:
+    print(f"\nError: no titles were updated. Expected at least one of {', '.join(TITLE_IDS)}.")
+    exit(1)
+
 print("\nDone.")
 print("Original backed up to appinfo.org.db")
