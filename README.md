@@ -176,3 +176,5 @@ git am appinfo-editor-fixes.patch
 ```
 python -m unittest -v test_appinfo_editor
 ```
+
+Verified on Windows from fresh clones with `core.autocrlf` both `true` and `false`: `git am` produces identical blobs either way.
